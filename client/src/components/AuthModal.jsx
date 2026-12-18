@@ -69,6 +69,7 @@ export function AuthModal({ onClose }) {
   const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
   const [otpTarget, setOtpTarget] = useState('');
   const [otpCountdown, setOtpCountdown] = useState(30);
+  const [devPreviewCode, setDevPreviewCode] = useState('');
   const otpRefs = useRef([]);
 
   // Profile completion state (3f)
@@ -125,15 +126,20 @@ export function AuthModal({ onClose }) {
   async function handleContinuePhone(e) {
     e.preventDefault();
     setError('');
+    if (phone.length !== 10) {
+      setError('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
     setBusy(true);
     try {
       const res = await apiRequest('/auth/phone/send-otp', {
         method: 'POST',
-        body: JSON.stringify({ phone }),
+        body: JSON.stringify({ phone: `+91${phone}` }),
       });
       setOtpTarget(res.target);
       setOtpDigits(['', '', '', '', '', '']);
       setOtpCountdown(30);
+      setDevPreviewCode(res.devPreviewCode || '');
       setStep('3e');
     } catch (err) {
       setError(err.message);
@@ -172,6 +178,7 @@ export function AuthModal({ onClose }) {
       setOtpTarget(res.target);
       setOtpDigits(['', '', '', '', '', '']);
       setOtpCountdown(30);
+      setDevPreviewCode(res.devPreviewCode || '');
       setStep('3e');
     } catch (err) {
       setError(err.message);
@@ -279,11 +286,12 @@ export function AuthModal({ onClose }) {
     if (otpCountdown > 0) return;
     setError('');
     try {
-      await apiRequest('/auth/otp/resend', {
+      const res = await apiRequest('/auth/otp/resend', {
         method: 'POST',
         body: JSON.stringify({ target: otpTarget }),
       });
       setOtpCountdown(30);
+      setDevPreviewCode(res.devPreviewCode || '');
     } catch (err) {
       setError(err.message);
     }
@@ -400,7 +408,7 @@ export function AuthModal({ onClose }) {
   }
 
   const isEmailEmpty = !email.trim();
-  const isPhoneEmpty = !phone.trim();
+  const isPhoneInvalid = phone.length !== 10;
   const isProfileReady =
     Boolean(firstName.trim()) &&
     Boolean(lastName.trim()) &&
@@ -545,20 +553,32 @@ export function AuthModal({ onClose }) {
                 </button>
               </div>
 
-              <input
-                type="tel"
-                value={phone}
-                onChange={(e) => {
-                  setPhone(e.target.value);
-                  if (error) setError('');
-                }}
-                placeholder="+91 00000 00000"
-                className={`h-[56px] w-full rounded-[10px] border bg-white px-4 text-[15px] text-[#18171D] outline-none transition placeholder:text-[#9B9AA4] ${
+              <div
+                className={`flex h-[56px] w-full items-center overflow-hidden rounded-[10px] border bg-white transition ${
                   error
-                    ? 'border-[#D64B3E] focus:border-[#D64B3E]'
-                    : 'border-[#E2E0E6] focus:border-[#18171D]'
+                    ? 'border-[#D64B3E] focus-within:border-[#D64B3E]'
+                    : 'border-[#E2E0E6] focus-within:border-[#18171D]'
                 }`}
-              />
+              >
+                <span className="flex h-full shrink-0 items-center gap-1.5 border-r border-[#E2E0E6] bg-[#FAFAF8] px-3.5 text-[14px] font-medium text-[#353241] select-none">
+                  <span>IN</span>
+                  <span>+91</span>
+                </span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={10}
+                  value={phone}
+                  onChange={(e) => {
+                    const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 10);
+                    setPhone(digitsOnly);
+                    if (error) setError('');
+                  }}
+                  placeholder="00000 00000"
+                  className="h-full w-full bg-transparent px-3.5 text-[15px] tracking-wide text-[#18171D] outline-none placeholder:text-[#9B9AA4]"
+                />
+              </div>
 
               {error && (
                 <p className="mt-2 flex items-center gap-1.5 text-[12px] text-[#D64B3E]">
@@ -570,7 +590,7 @@ export function AuthModal({ onClose }) {
 
             <button
               type="submit"
-              disabled={busy || isPhoneEmpty}
+              disabled={busy || isPhoneInvalid}
               className="h-[48px] w-full rounded-[10px] bg-[#18171D] text-[14px] font-semibold text-white transition hover:bg-[#2B2933] disabled:cursor-not-allowed disabled:bg-[#E5E4EA] disabled:text-[#8E8D98]"
             >
               {busy ? 'Please wait...' : 'Send Code'}
@@ -898,6 +918,19 @@ export function AuthModal({ onClose }) {
               <p className="flex items-center gap-1.5 text-[12px] text-[#D64B3E]">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                 {error}
+              </p>
+            )}
+
+            {devPreviewCode && (
+              <p className="text-center text-[12px] text-[#7A7984]">
+                Test OTP (email/SMS gateway not set):{' '}
+                <button
+                  type="button"
+                  onClick={() => setOtpDigits(devPreviewCode.split(''))}
+                  className="font-semibold text-[#18171D] underline"
+                >
+                  {devPreviewCode}
+                </button>
               </p>
             )}
 

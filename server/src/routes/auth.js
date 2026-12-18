@@ -31,17 +31,57 @@ function generateSixDigitOtp() {
   return String(crypto.randomInt(100000, 999999));
 }
 
+function normalizeIndianPhone(input) {
+  let digits = String(input || '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    digits = digits.slice(2);
+  }
+  if (!/^\d{10}$/.test(digits)) return null;
+  return `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
+}
+
+async function sendSmsOtp(toPhone, code) {
+  const sid = process.env.TWILIO_ACCOUNT_SID?.trim();
+  const token = process.env.TWILIO_AUTH_TOKEN?.trim();
+  const from = process.env.TWILIO_FROM?.trim();
+  const e164 = toPhone.replace(/\s+/g, '');
+
+  if (sid && token && from) {
+    const auth = Buffer.from(`${sid}:${token}`).toString('base64');
+    const body = new URLSearchParams({
+      To: e164,
+      From: from,
+      Body: `Your Creators.app verification code is ${code}. It expires in 10 minutes.`,
+    });
+    const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${auth}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body,
+    });
+    if (res.ok) {
+      return { delivered: true, provider: 'twilio' };
+    }
+  }
+
+  console.log(`[SMS:DEV] OTP for ${toPhone} is ${code}`);
+  return { delivered: false, provider: 'sms-dev', devPreview: code };
+}
+
 router.post('/check-identifier', async (req, res) => {
   const { identifier = '', mode = 'email' } = req.body;
   const trimmed = identifier.trim();
   if (mode === 'email' && !isValidEmail(trimmed)) {
     return res.status(400).json({ error: 'Please enter a valid email address.' });
   }
-  if (mode === 'phone' && trimmed.replace(/\D/g, '').length < 10) {
-    return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
+  if (mode === 'phone' && !normalizeIndianPhone(trimmed)) {
+    return res.status(400).json({ error: 'Please enter a valid 10-digit Indian mobile number.' });
   }
-  const existing = await findUserByIdentifier(trimmed);
-  return res.json({ exists: Boolean(existing), identifier: trimmed, mode });
+  const lookup = mode === 'phone' ? normalizeIndianPhone(trimmed) : trimmed;
+  const existing = await findUserByIdentifier(lookup);
+  return res.json({ exists: Boolean(existing), identifier: lookup, mode });
 });
 
 router.post('/login', async (req, res) => {
@@ -101,11 +141,10 @@ router.post('/register', async (req, res) => {
 
 router.post('/phone/send-otp', async (req, res) => {
   const { phone = '' } = req.body;
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length < 10) {
-    return res.status(400).json({ error: 'Please enter a valid mobile number.' });
+  const formatted = normalizeIndianPhone(phone);
+  if (!formatted) {
+    return res.status(400).json({ error: 'Please enter a valid 10-digit Indian mobile number.' });
   }
-  const formatted = phone.trim();
   let user = await findUserByIdentifier(formatted);
   if (!user) {
     user = await createUser({
@@ -117,12 +156,13 @@ router.post('/phone/send-otp', async (req, res) => {
   }
   const code = generateSixDigitOtp();
   await saveVerificationToken({ target: formatted, rawCode: code, purpose: 'otp' });
-  console.log(`[SMS:DEV] OTP for ${formatted} is ${code}`);
+  const smsResult = await sendSmsOtp(formatted, code);
 
   return res.json({
     target: formatted,
     isExistingUser: Boolean(user.hasCompletedOnboarding),
-    devPreviewCode: code,
+    devPreviewCode: smsResult.devPreview,
+    smsProvider: smsResult.provider,
   });
 });
 
@@ -133,16 +173,16 @@ router.post('/otp/resend', async (req, res) => {
   }
   const code = generateSixDigitOtp();
   await saveVerificationToken({ target: target.trim(), rawCode: code, purpose: 'otp' });
-  let mailResult = { provider: 'sms-dev', devPreview: code };
+  let result;
   if (isValidEmail(target)) {
-    mailResult = await sendOtpEmail(target.trim(), code);
+    result = await sendOtpEmail(target.trim(), code);
   } else {
-    console.log(`[SMS:DEV] Resent OTP for ${target} is ${code}`);
+    result = await sendSmsOtp(target.trim(), code);
   }
   return res.json({
     resent: true,
-    devPreviewCode: mailResult.devPreview,
-    provider: mailResult.provider,
+    devPreviewCode: result.devPreview,
+    provider: result.provider,
   });
 });
 
